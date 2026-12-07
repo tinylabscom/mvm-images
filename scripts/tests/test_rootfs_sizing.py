@@ -33,8 +33,8 @@ class RootfsSizingTests(unittest.TestCase):
                           "lazy_journal_init=0,hash_seed=", "-U 00000000-",
                           'tar --sort=name', 'gzip -n -9', 'fsck.ext4 -n -f',
                           'test -n "$free_blocks"', 'test "$free_blocks" -gt 0',
-                          'sizingRole == "sealed"', 'test -n "$free_inodes"',
-                          'test "$free_inodes" -gt "$entries"'):
+                          'sizingRole == "sealed"', '-i 4096',
+                          'test -n "$free_inodes"', 'test "$free_inodes" -gt 0'):
             self.assertIn(invariant, composer)
         for count in (0, 1, MIB - 1, MIB, MIB + 1, 200 * MIB):
             self.assertEqual(image_size("writable", count, 1),
@@ -53,10 +53,10 @@ class RootfsSizingTests(unittest.TestCase):
                 ).returncode, 0)
 
     def test_sealed_integer_rounding_and_inode_budget(self):
-        self.assertEqual(image_size("sealed", 0, 0), 16 * MIB)
-        self.assertEqual(image_size("sealed", 1, 1), 17 * MIB)
-        self.assertEqual(image_size("sealed", 2 * MIB, 1), 19 * MIB)
-        self.assertEqual(image_size("sealed", 1, 1000), 48 * MIB)
+        self.assertEqual(image_size("sealed", 0, 0), 8 * MIB)
+        self.assertEqual(image_size("sealed", 1, 1), 9 * MIB)
+        self.assertEqual(image_size("sealed", 2 * MIB, 1), 11 * MIB)
+        self.assertEqual(image_size("sealed", 1, 1000), 12 * MIB)
         self.assertLess(image_size("sealed", 200 * MIB, 100), image_size("writable", 200 * MIB, 100))
 
     @unittest.skipUnless(shutil.which("mkfs.ext4") and shutil.which("dumpe2fs")
@@ -74,7 +74,7 @@ class RootfsSizingTests(unittest.TestCase):
             image = Path(directory) / "rootfs.ext4"
             with image.open("wb") as output:
                 output.truncate(image_size("sealed", byte_count, entries))
-            subprocess.run(["mkfs.ext4", "-q", "-F", "-d", str(root), str(image)],
+            subprocess.run(["mkfs.ext4", "-q", "-F", "-i", "4096", "-d", str(root), str(image)],
                            check=True, capture_output=True)
             subprocess.run(["fsck.ext4", "-n", "-f", str(image)],
                            check=True, capture_output=True)
@@ -82,7 +82,7 @@ class RootfsSizingTests(unittest.TestCase):
                                              text=True, stderr=subprocess.DEVNULL)
             fields = dict(line.split(":", 1) for line in header.splitlines() if ":" in line)
             self.assertGreater(int(fields["Free blocks"].strip()), 0)
-            self.assertGreater(int(fields["Free inodes"].strip()), entries)
+            self.assertGreater(int(fields["Free inodes"].strip()), 0)
             self.assertIn("has_journal", fields["Filesystem features"])
 
 

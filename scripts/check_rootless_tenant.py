@@ -50,6 +50,9 @@ def check_rootless_contract() -> None:
             "/sys/class/net/*",
             "unshare -Urmpf /bin/true",
             "/sys/fs/cgroup/mvm-workload",
+            "crun --cgroup-manager cgroupfs",
+            "fuse-overlayfs -f -o lowerdir=",
+            "umount merged",
         ),
     )
     leaked_default_tokens = [

@@ -173,7 +173,10 @@ Boot probes invoke VMMs directly with explicit device lists, vsock and no NIC.
 They boot a probe-owned init with no runtime overlay or mvm-built bytes and
 never start `mvm`, `mvmctl` or `bin/dev`. Real boots require capable Linux
 runners. Rootless smoke directly witnesses UID 901, namespace creation,
-delegated cgroup v2, generic OCI tools and loopback-only networking.
+delegated cgroup v2, a minimal OCI container launched via `crun` with
+`cgroupfs`, a FUSE overlay mounted, written, read and unmounted in a private
+user/mount namespace on tmpfs, and loopback-only networking. The ready marker
+follows both operations; source checks and plans are not Linux boot evidence.
 
 The separate base-contract witness boots each actual candidate workload root
 read-only with a tiny test-owned static BusyBox boot payload. Its derivations

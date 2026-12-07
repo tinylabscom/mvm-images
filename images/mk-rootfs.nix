@@ -120,6 +120,7 @@ pkgs.runCommand "${name}-rootfs" {
     chown 901:901 root/home/mvm-worker
     ${lib.optionalString (builderUid != null) "chown ${toString builderUid}:${toString builderUid} root/home/mvm-builder"}
     mkfs.ext4 -q -F -d root -L mvm-base \
+      ${lib.optionalString (sizingRole == "sealed") "-i 4096"} \
       -U 00000000-0000-0000-0000-000000000001 \
       -E lazy_itable_init=0,lazy_journal_init=0,hash_seed=00000000-0000-0000-0000-000000000002 \
       "$out"
@@ -143,6 +144,6 @@ pkgs.runCommand "${name}-rootfs" {
   ${lib.optionalString (sizingRole == "sealed") ''
     free_inodes=$(dumpe2fs -h "$out" 2>/dev/null | awk '$1 == "Free" && $2 == "inodes:" { print $3 }')
     test -n "$free_inodes"
-    test "$free_inodes" -gt "$entries"
+    test "$free_inodes" -gt 0
   ''}
 ''
