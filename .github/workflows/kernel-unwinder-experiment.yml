@@ -1,0 +1,91 @@
+name: X86 unwinder experiment
+
+# Measurement only: no image-set assembly, signing, or publication.
+on:
+  pull_request:
+    paths:
+      - kernel/**
+      - images/base-contract-probe.nix
+      - flake.nix
+      - scripts/boot-unwinder-experiment.py
+      - .github/workflows/kernel-unwinder-experiment.yml
+
+permissions:
+  contents: read
+
+jobs:
+  compare-elf:
+    if: github.head_ref == 'experiment/x86-frame-pointer-unwinder'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      DIAGNOSTICS: /tmp/unwinder-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - name: Compare resolved configs and ELF bytes
+        run: |
+          set -euo pipefail
+          mkdir -p "$DIAGNOSTICS"
+          orc_config=$(nix build ./kernel#workload-configfile --no-link --print-out-paths)
+          cp -L "$orc_config" "$DIAGNOSTICS/orc.config"
+          if ! grep -qx 'CONFIG_UNWINDER_ORC=y' "$DIAGNOSTICS/orc.config"; then
+            echo "Control config did not resolve the ORC unwinder" >&2
+            exit 1
+          fi
+          if fp_config=$(nix build ./kernel#workload-frame-pointer-experiment-configfile --no-link --print-out-paths 2>"$DIAGNOSTICS/fp-config-build.log"); then
+            cp -L "$fp_config" "$DIAGNOSTICS/fp.config"
+          else
+            cat "$DIAGNOSTICS/fp-config-build.log" >&2
+            exit 1
+          fi
+          if diff -u "$DIAGNOSTICS/orc.config" "$DIAGNOSTICS/fp.config" > "$DIAGNOSTICS/config.diff"; then
+            echo "Resolved configs are identical; the experiment did not change the unwinder" >&2
+            exit 1
+          else
+            test "$?" -eq 1
+          fi
+          orc=$(nix build ./kernel#workload-vmlinux --no-link --print-out-paths)
+          fp=$(nix build ./kernel#workload-frame-pointer-experiment-vmlinux --no-link --print-out-paths)
+          python3 scripts/check_linux_layer.py --arch x86_64 --format elf --kernel "$fp/vmlinux"
+          readelf -n "$fp/vmlinux" > "$DIAGNOSTICS/fp-notes.txt"
+          readelf -SW "$orc/vmlinux" > "$DIAGNOSTICS/orc-sections.txt"
+          readelf -SW "$fp/vmlinux" > "$DIAGNOSTICS/fp-sections.txt"
+          ORC="$orc/vmlinux" FP="$fp/vmlinux" python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          orc = Path(os.environ["ORC"]).stat().st_size
+          fp = Path(os.environ["FP"]).stat().st_size
+          result = {"orc_elf_bytes": orc, "frame_pointer_elf_bytes": fp, "delta_bytes": fp - orc}
+          (Path(os.environ["DIAGNOSTICS"]) / "elf-sizes.json").write_text(json.dumps(result, indent=2) + "\n")
+          print(result)
+          PY
+      - name: Boot candidate ELF with sealed default root and verity probe
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86
+          sudo modprobe vhost_vsock
+          sudo chmod a+rw /dev/vhost-vsock
+          fp=$(nix build ./kernel#workload-frame-pointer-experiment-vmlinux --no-link --print-out-paths)
+          root=$(nix build .#legacyPackages.x86_64-linux.default-tenant.default --no-link --print-out-paths)
+          probe=$(nix build .#checks.x86_64-linux.verity-contract-probe --no-link --print-out-paths)
+          python3 scripts/check_linux_layer.py --arch x86_64 --format elf \
+            --kernel "$fp/vmlinux" --rootfs "$root/rootfs.ext4"
+          cp -L "$probe/verity-contract-probe-x86_64.cpio.gz" "$DIAGNOSTICS/"
+          python3 scripts/boot-unwinder-experiment.py \
+            --kernel "$fp/vmlinux" --root "$root" \
+            --probe "$DIAGNOSTICS/verity-contract-probe-x86_64.cpio.gz" \
+            --accel tcg --witness "$DIAGNOSTICS/fp-verity-boot.json"
+      - name: Upload comparison diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: x86-unwinder-comparison
+          if-no-files-found: ignore
+          path: /tmp/unwinder-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}/

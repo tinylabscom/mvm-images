@@ -65,6 +65,12 @@
             inherit pkgs base;
             optimizeForSize = true;
           };
+          # Isolated comparison only: not in resolved-configs, artifact-manifest,
+          # image-set producers, or any default/rootless publication path.
+          workloadFramePointer = import ./workload.nix {
+            inherit pkgs base;
+            framePointerUnwinder = true;
+          };
 
           # Content-addressed identity: (kernel_version, config_hash,
           # artifact_hash). Field names mirror the KernelArtifactId type
@@ -141,6 +147,10 @@
           workload-sizeopt-metrics =
             metricsFor "workload-sizeopt" workloadSizeopt workloadSizeopt.passthru.configfile;
           artifact-manifest = manifestFor workload workload.passthru.configfile;
+        }
+        // nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isx86_64 {
+          workload-frame-pointer-experiment-vmlinux = workloadFramePointer;
+          workload-frame-pointer-experiment-configfile = workloadFramePointer.passthru.configfile;
         }
       );
     };
