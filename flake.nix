@@ -26,11 +26,18 @@
           };
         };
     in {
-      checks = nixpkgs.lib.genAttrs systems (system: {
-        base-contract-probe = import ./images/base-contract-probe.nix {
-          pkgs = nixpkgs.legacyPackages.${system};
-        };
-      });
+      checks = nixpkgs.lib.genAttrs systems (system:
+        let pkgs = nixpkgs.legacyPackages.${system};
+        in {
+          base-contract-probe = import ./images/base-contract-probe.nix {
+            inherit pkgs;
+          };
+        } // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
+          verity-contract-probe = import ./images/base-contract-probe.nix {
+            inherit pkgs;
+            verity = true;
+          };
+        });
       legacyPackages = nixpkgs.lib.genAttrs systems (system: {
         builder-vm = builderVm.packages.${system};
         default-tenant = defaultTenant.packages.${system};

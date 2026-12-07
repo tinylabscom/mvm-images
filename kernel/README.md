@@ -140,6 +140,22 @@ a diagnostic/performance tradeoff, **not** a security hardening measure.
 Do not publish or substitute this output for the default based on source
 inspection alone.
 
+The PR-only `kernel-unwinder-experiment.yml` job also builds the existing
+sealed x86 default-tenant rootfs and a separate test-owned verity initramfs.
+It boots the candidate ELF directly in QEMU/TCG, with read-only ext4 and
+verity block devices, required vhost-vsock and no NIC. The probe opens the
+root via dm-verity using the sealed root hash, then reads the base-contract
+marker. `diagnostics/fp-verity-boot.json` binds the observed serial marker to
+the input digests and VMM plan; it is build-diagnostic evidence, not signed
+image-set admission or a complete filesystem integrity scan. The job refuses
+to run without accessible `/dev/vhost-vsock`; no device-less fallback counts.
+It does not witness rootless capabilities, production runtime overlay,
+Firecracker, other architectures, or unwinder trace quality/performance.
+For local reproduction use a configured x86_64 Linux builder and
+`scripts/boot-unwinder-experiment.py --kernel FP/vmlinux --root SEALED_OUTPUT
+--probe PROBE/verity-contract-probe-x86_64.cpio.gz --witness boot.json`;
+do not infer a boot result from static checks on macOS.
+
 ## Why no TSI patches
 
 Builder and workload networking uses vsock. The TSI syscall-hijack

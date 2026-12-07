@@ -221,7 +221,7 @@ class ContractTests(unittest.TestCase):
         # Only filesystem paths and host stat syntax are adapted; no mount/VM involved.
         source = (ROOT / "images/base-contract-probe.nix").read_text()
         validation = source.split("marker=/workload/etc/mvm/base-image-contract\n", 1)[1]
-        validation = validation.split("echo " + contract.READY, 1)[0]
+        validation = validation.split("\n${if verity then ''", 1)[0]
         validation = validation.replace("/expected-contract", '"$2"')
         script = """
 refuse() { exit 42; }
