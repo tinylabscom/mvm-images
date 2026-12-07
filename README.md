@@ -36,7 +36,9 @@ Both `x86_64` and `aarch64` have separate generic profiles:
 - `default-tenant`: the smallest sealed base for one admitted workload.
 - `rootless-tenant`: namespaces, delegated cgroup v2/controllers, PTYs,
   container filesystems, `crun`, `fuse-overlayfs` and writable-volume-backed
-  storage, preserving verified boot, storage, egress and admission.
+  storage, preserving verified boot, storage, egress and admission. Its `crun`
+  is built without CRIU or systemd support; in-guest checkpoint/restore and
+  systemd cgroup management are not part of this profile.
 
 Select kernel and rootfs from the same profile. Do not widen the default
 kernel for rootless consumers or add application-specific packages or names.
@@ -171,7 +173,10 @@ Boot probes invoke VMMs directly with explicit device lists, vsock and no NIC.
 They boot a probe-owned init with no runtime overlay or mvm-built bytes and
 never start `mvm`, `mvmctl` or `bin/dev`. Real boots require capable Linux
 runners. Rootless smoke directly witnesses UID 901, namespace creation,
-delegated cgroup v2, generic OCI tools and loopback-only networking.
+delegated cgroup v2, a minimal OCI container launched via `crun` with
+`cgroupfs`, a FUSE overlay mounted, written, read and unmounted in a private
+user/mount namespace on tmpfs, and loopback-only networking. The ready marker
+follows both operations; source checks and plans are not Linux boot evidence.
 
 The separate base-contract witness boots each actual candidate workload root
 read-only with a tiny test-owned static BusyBox boot payload. Its derivations

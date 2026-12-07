@@ -50,6 +50,20 @@
           };
         });
 
+      # The pinned nixpkgs crun 1.24 recipe unconditionally links CRIU and
+      # systemd. This guest has neither checkpoint/restore nor systemd; keep
+      # the OCI runtime's cap/seccomp/JSON dependencies without those two
+      # unused libraries in the rootless base closure.
+      rootlessCrunFor = pkgs:
+        pkgs.crun.overrideAttrs (old: {
+          buildInputs = [ pkgs.libcap pkgs.libseccomp pkgs.yajl ];
+          NIX_LDFLAGS = "";
+          configureFlags = (old.configureFlags or [ ]) ++ [
+            "--disable-criu"
+            "--disable-systemd"
+          ];
+        });
+
       # Which published image line these bytes belong to. Supplied by the
       # release build; empty for a local build of a working tree, which
       # genuinely belongs to no published line. Deliberately not a constant in
@@ -102,17 +116,51 @@
           # and vsock devices — so it boots `init=` this probe directly and
           # never runs a runtime /init or anything from the CLI overlay.
           #
-          # As PID 1 it mounts the pseudo filesystems, delegates the cgroup v2
-          # subtree, then re-executes itself under the workload identity the
-          # guest uses (901, mvm-worker) to witness the rootless capability
-          # floor. `chpst` is busybox's, which takes a numeric uid and needs
-          # no passwd row, so the probe does not depend on which accounts a
-          # given base names.
+          # As PID 1 it mounts the pseudo filesystems, delegates cgroup v2,
+          # then runs the OCI and FUSE probes under the workload identity.
+          # `chpst` is busybox's and takes a numeric uid without a passwd row.
           workloadUid = 901;
           rootlessProbe = ''
             #!/bin/sh
             set -eu
             export PATH=/usr/local/bin:/bin:/sbin:/usr/bin:/usr/sbin
+
+            if [ "''${1:-}" = fuse ]; then
+              # UID 0 here is mapped to UID 901 outside this user namespace.
+              # A private mount namespace lets us mount FUSE without a host
+              # setuid fusermount helper or leaving a mount behind in PID 1.
+              test "$(id -u)" = 0
+              cd /tmp/rootless-fuse
+              mkdir lower upper work merged
+              printf 'from-lower\n' > lower/input
+              fuse-overlayfs -f -o lowerdir=lower,upperdir=upper,workdir=work merged &
+              daemon=$!
+              cleanup_fuse() {
+                if grep -q ' /tmp/rootless-fuse/merged ' /proc/self/mounts; then
+                  umount merged || true
+                fi
+                kill "$daemon" 2>/dev/null || true
+                wait "$daemon" 2>/dev/null || true
+              }
+              trap cleanup_fuse EXIT
+              mounted=0
+              for attempt in 1 2 3 4 5 6 7 8 9 10; do
+                if grep -q ' /tmp/rootless-fuse/merged ' /proc/self/mounts; then
+                  mounted=1
+                  break
+                fi
+                kill -0 "$daemon"
+                sleep 1
+              done
+              test "$mounted" = 1
+              test "$(cat merged/input)" = from-lower
+              printf 'from-upper\n' > merged/output
+              test "$(cat merged/output)" = from-upper
+              test "$(cat upper/output)" = from-upper
+              umount merged
+              test -z "$(grep ' /tmp/rootless-fuse/merged ' /proc/self/mounts)"
+              exit 0
+            fi
 
             if [ "''${1:-}" = unprivileged ]; then
               test "$(id -u)" = ${toString workloadUid}
@@ -126,10 +174,47 @@
                 test "$(basename "$dev")" = lo
               done
               unshare -Urmpf /bin/true
-              # Both print version chatter to stderr; fuse-overlayfs also
-              # complains that fusermount3 is absent. Only the status counts.
-              crun --version >/dev/null 2>&1
-              fuse-overlayfs --version >/dev/null 2>&1
+              # The OCI root is a test-only static BusyBox, not an application
+              # or guest runtime. A user mapping makes container UID 0 equal
+              # host UID 901; the container must enter its own delegated leaf,
+              # not merely remain in the launcher's cgroup.
+              bundle=/tmp/rootless-oci
+              mkdir -p "$bundle/rootfs/bin" "$bundle/rootfs/proc" \
+                "$bundle/rootfs/dev" "$bundle/state"
+              cp -L /bin/busybox "$bundle/rootfs/bin/busybox"
+              cat > "$bundle/config.json" <<'OCI'
+            {
+              "ociVersion": "1.0.2",
+              "process": {
+                "terminal": false,
+                "user": {"uid": 0, "gid": 0},
+                "args": ["/bin/busybox", "sh", "-c", "test \"$(/bin/busybox id -u)\" = 0 && /bin/busybox grep -qx '0::/mvm-workload/mvm-rootless-oci' /proc/self/cgroup"],
+                "cwd": "/",
+                "env": ["PATH=/bin"],
+                "noNewPrivileges": true
+              },
+              "root": {"path": "rootfs", "readonly": true},
+              "mounts": [
+                {"destination": "/proc", "type": "proc", "source": "proc"},
+                {"destination": "/dev", "type": "tmpfs", "source": "tmpfs", "options": ["nosuid", "mode=755"]}
+              ],
+              "linux": {
+                "cgroupsPath": "/mvm-workload/mvm-rootless-oci",
+                "namespaces": [
+                  {"type": "user"}, {"type": "mount"}, {"type": "pid"},
+                  {"type": "uts"}, {"type": "ipc"}
+                ],
+                "uidMappings": [{"containerID": 0, "hostID": 901, "size": 1}],
+                "gidMappings": [{"containerID": 0, "hostID": 901, "size": 1}]
+              }
+            }
+            OCI
+              crun --cgroup-manager cgroupfs --root "$bundle/state" run \
+                --bundle "$bundle" mvm-rootless-oci
+              test -r /dev/fuse
+              test -w /dev/fuse
+              mkdir /tmp/rootless-fuse
+              unshare -Urm /bin/sh "$0" fuse
               exit 0
             fi
 
@@ -138,15 +223,31 @@
             mount -t sysfs sysfs /sys
             # DEVTMPFS_MOUNT has normally mounted /dev already.
             [ -e /dev/null ] || mount -t devtmpfs devtmpfs /dev
+            test -c /dev/fuse
+            chgrp ${toString workloadUid} /dev/fuse
+            chmod 0660 /dev/fuse
             mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /tmp
             mount -t cgroup2 cgroup2 /sys/fs/cgroup
             for ctrl in cpu memory pids cpuset io; do
               echo "+$ctrl" > /sys/fs/cgroup/cgroup.subtree_control
             done
             mkdir /sys/fs/cgroup/mvm-workload
-            chown -R ${toString workloadUid}:${toString workloadUid} /sys/fs/cgroup/mvm-workload
+            for ctrl in cpu memory pids cpuset io; do
+              echo "+$ctrl" > /sys/fs/cgroup/mvm-workload/cgroup.subtree_control
+            done
+            mkdir /sys/fs/cgroup/mvm-workload/launcher
+            chown ${toString workloadUid}:${toString workloadUid} \
+              /sys/fs/cgroup/mvm-workload /sys/fs/cgroup/mvm-workload/launcher
+            for file in cgroup.procs cgroup.threads cgroup.subtree_control; do
+              chown ${toString workloadUid}:${toString workloadUid} \
+                "/sys/fs/cgroup/mvm-workload/$file"
+            done
+            chown ${toString workloadUid}:${toString workloadUid} \
+              /sys/fs/cgroup/mvm-workload/launcher/cgroup.procs
 
-            if chpst -u ${toString workloadUid}:${toString workloadUid} "$0" unprivileged; then
+            # The shell child enters the delegated launcher leaf before
+            # dropping privilege. PID 1 stays in the root cgroup.
+            if /bin/sh -c 'echo "$$" > /sys/fs/cgroup/mvm-workload/launcher/cgroup.procs; exec chpst -u ${toString workloadUid}:${toString workloadUid} "$1" unprivileged' sh "$0"; then
               echo MVM-ROOTLESS-READY
             else
               echo "MVM-ROOTLESS-FAILED: unprivileged probe exited $?"
@@ -157,9 +258,10 @@
             name = imageName;
             inherit sealed;
             compositionTar = sealed;
+            sizingRole = if sealed then "sealed" else "writable";
             # Generic OCI tooling; the CLI supplies the guest runtime.
             packages = [
-              pkgs.crun
+              (rootlessCrunFor pkgs)
               pkgs.fuse-overlayfs
             ];
             # The smoke variant adds only its probe, booted as PID 1 by the

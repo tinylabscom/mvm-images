@@ -327,13 +327,15 @@ def _plan(args: argparse.Namespace) -> Any:
     rootfs = args.artifacts / args.rootfs_name
     if args.backend == "qemu":
         return qemu_command(
-            binary=args.binary or "qemu-system-x86_64",
+            binary=args.binary or f"qemu-system-{args.arch}",
             kernel=kernel,
             rootfs=rootfs,
             guest_cid=args.guest_cid,
             accel=args.accel,
             rootfs_type=args.rootfs_type,
             init=args.init,
+            arch=args.arch,
+            require_vsock=args.require_vsock,
         )
     return firecracker_config(
         kernel=kernel,
@@ -355,6 +357,11 @@ def main() -> int:
     parser.add_argument("--guest-cid", type=int, default=7)
     parser.add_argument("--timeout", type=float, default=60)
     parser.add_argument("--accel", choices=("kvm", "tcg"), default="kvm")
+    parser.add_argument("--arch", choices=("x86_64", "aarch64"), default="x86_64")
+    parser.add_argument(
+        "--require-vsock", action="store_true",
+        help="refuse the QEMU boot when the host cannot attach vhost-vsock",
+    )
     parser.add_argument("--rootfs-type", choices=("ext2", "ext4"), default="ext2")
     parser.add_argument("--rootfs-name", default="rootfs.bin")
     parser.add_argument(
@@ -363,6 +370,7 @@ def main() -> int:
         help="absolute path of the guest init the smoke image owns",
     )
     parser.add_argument("--ready-marker", default=READY_MARKER)
+    parser.add_argument("--refusal-marker", help="fail immediately on this guest serial marker")
     parser.add_argument(
         "--witness",
         type=Path,
@@ -386,7 +394,7 @@ def main() -> int:
             shutil.copyfile(rootfs, writable_rootfs)
             os.chmod(writable_rootfs, 0o600)
             if args.backend == "qemu":
-                binary = _require_binary(args.binary or "qemu-system-x86_64")
+                binary = _require_binary(args.binary or f"qemu-system-{args.arch}")
                 command = qemu_command(
                     binary=binary,
                     kernel=kernel,
@@ -395,8 +403,13 @@ def main() -> int:
                     accel=args.accel,
                     rootfs_type=args.rootfs_type,
                     init=args.init,
+                    arch=args.arch,
+                    require_vsock=args.require_vsock,
                 )
-                run_until_ready(command, args.timeout, args.ready_marker)
+                run_until_ready(
+                    command, args.timeout, args.ready_marker,
+                    refusal_marker=args.refusal_marker,
+                )
                 executed_plan: Any = command
             else:
                 binary = _require_binary(args.binary or "firecracker")
@@ -414,6 +427,7 @@ def main() -> int:
                     [binary, "--no-api", "--config-file", str(config_path)],
                     args.timeout,
                     args.ready_marker,
+                    refusal_marker=args.refusal_marker,
                 )
                 executed_plan = config
         if args.witness is not None:

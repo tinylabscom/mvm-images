@@ -191,6 +191,7 @@
           # Persistent build jobs run as this unprivileged numeric uid. Keep
           # a passwd/group entry so Nix can resolve its home directory.
           builderUid = 902;
+          sizingRole = "writable";
           packages = (builderPackages system pkgs) ++ extraPkgs;
           # /etc/mvm/builder-boot-abi tells the boot contract this
           # image meets ABI 2: PID 1 (mvm-host-vm-init), mvm-builderd and

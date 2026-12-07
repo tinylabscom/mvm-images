@@ -108,18 +108,25 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: ./scripts/build-kernel-artifacts.sh "$ARCH"
       - name: Boot the rootless capability probe directly in QEMU
-        if: ${{ matrix.arch == 'x86_64' }}
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y qemu-system-x86
-          sudo modprobe vhost_vsock
-          sudo chmod a+rw /dev/vhost-vsock
-          smoke=$(nix build ".#legacyPackages.x86_64-linux.rootless-tenant.smoke" --no-link --print-out-paths)
+          smoke=$(nix build ".#legacyPackages.${ARCH}-linux.rootless-tenant.smoke" --no-link --print-out-paths)
           ./scripts/e2e_boot.py qemu "$smoke" \
-            --accel tcg --rootfs-name rootfs.ext4 --rootfs-type ext4 \
+            --arch "$ARCH" --accel tcg --require-vsock \
+            --rootfs-name rootfs.ext4 --rootfs-type ext4 \
             --init /usr/local/bin/mvm-rootless-probe \
-            --ready-marker MVM-ROOTLESS-READY --timeout 180
+            --ready-marker MVM-ROOTLESS-READY \
+            --refusal-marker MVM-ROOTLESS-FAILED --timeout 180 \
+            --witness "diagnostics/rootless-${ARCH}.json"
+      - name: Upload rootless boot diagnostics
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rootless-boot-${{ matrix.arch }}
+          if-no-files-found: ignore
+          path: diagnostics/rootless-${{ matrix.arch }}.json
       - name: Upload the completed Linux-layer members
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

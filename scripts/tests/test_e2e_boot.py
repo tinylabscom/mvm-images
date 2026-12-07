@@ -157,6 +157,35 @@ class E2EBootPlanTests(unittest.TestCase):
             self.assertFalse(any("vhost-vsock" in arg for arg in command))
         e2e_boot.assert_no_network_devices(command)
 
+    def test_arm64_rootless_qemu_plan_uses_native_console_and_no_nic(self):
+        command = e2e_boot.qemu_command(
+            binary="qemu-system-aarch64",
+            kernel=Path("kernel.img"),
+            rootfs=Path("rootfs.ext4"),
+            guest_cid=9,
+            accel="tcg",
+            rootfs_type="ext4",
+            arch="aarch64",
+            init="/usr/local/bin/mvm-rootless-probe",
+        )
+        self.assertIn("virt,accel=tcg", command)
+        cmdline = command[command.index("-append") + 1]
+        self.assertIn("console=ttyAMA0", cmdline)
+        self.assertIn("init=/usr/local/bin/mvm-rootless-probe", cmdline)
+        e2e_boot.assert_no_network_devices(command)
+
+    def test_rootless_boot_refuses_to_omit_required_vsock(self):
+        with patch.object(e2e_boot, "host_supports_vhost_vsock", return_value=False):
+            with self.assertRaisesRegex(e2e_boot.E2EError, "requires usable /dev/vhost-vsock"):
+                e2e_boot.qemu_command(
+                    binary="qemu-system-aarch64",
+                    kernel=Path("kernel.img"),
+                    rootfs=Path("rootfs.ext4"),
+                    guest_cid=9,
+                    arch="aarch64",
+                    require_vsock=True,
+                )
+
     def test_qemu_boots_the_init_the_image_owns(self):
         command = e2e_boot.qemu_command(
             binary="qemu-system-x86_64",

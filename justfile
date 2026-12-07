@@ -153,17 +153,17 @@ e2e-firecracker artifacts binary="firecracker":
     scripts/e2e_boot.py firecracker '{{artifacts}}' --binary '{{binary}}'
 
 # Boot the actual rootless tenant smoke variant with its own probe as PID 1. As
-# uid 901 it checks user/mount/PID namespaces, delegated cgroup v2, crun +
-# fuse-overlayfs, and loopback-only networking before emitting MVM-ROOTLESS-READY.
-e2e-rootless-plan artifacts="result":
-    scripts/e2e_boot.py qemu '{{artifacts}}' --rootfs-name rootfs.ext4 --rootfs-type ext4 --init /usr/local/bin/mvm-rootless-probe --ready-marker MVM-ROOTLESS-READY --plan
-    scripts/e2e_boot.py firecracker '{{artifacts}}' --rootfs-name rootfs.ext4 --rootfs-type ext4 --init /usr/local/bin/mvm-rootless-probe --ready-marker MVM-ROOTLESS-READY --plan
+# uid 901 it launches an OCI container via crun/cgroupfs, mounts and writes a
+# FUSE overlay in a private namespace, and checks loopback-only networking.
+e2e-rootless-plan artifacts="result" arch="x86_64":
+    scripts/e2e_boot.py qemu '{{artifacts}}' --arch '{{arch}}' --binary 'qemu-system-{{arch}}' --require-vsock --rootfs-name rootfs.ext4 --rootfs-type ext4 --init /usr/local/bin/mvm-rootless-probe --ready-marker MVM-ROOTLESS-READY --plan
+    scripts/e2e_boot.py firecracker '{{artifacts}}' --arch '{{arch}}' --rootfs-name rootfs.ext4 --rootfs-type ext4 --init /usr/local/bin/mvm-rootless-probe --ready-marker MVM-ROOTLESS-READY --plan
 
-e2e-rootless-qemu artifacts="result" binary="qemu-system-x86_64" accel="kvm":
-    scripts/e2e_boot.py qemu '{{artifacts}}' --binary '{{binary}}' --accel '{{accel}}' --rootfs-name rootfs.ext4 --rootfs-type ext4 --init /usr/local/bin/mvm-rootless-probe --ready-marker MVM-ROOTLESS-READY
+e2e-rootless-qemu artifacts="result" arch="x86_64" accel="kvm":
+    scripts/e2e_boot.py qemu '{{artifacts}}' --arch '{{arch}}' --binary 'qemu-system-{{arch}}' --accel '{{accel}}' --require-vsock --rootfs-name rootfs.ext4 --rootfs-type ext4 --init /usr/local/bin/mvm-rootless-probe --ready-marker MVM-ROOTLESS-READY --refusal-marker MVM-ROOTLESS-FAILED
 
 e2e-rootless-firecracker artifacts="result" binary="firecracker":
-    scripts/e2e_boot.py firecracker '{{artifacts}}' --binary '{{binary}}' --rootfs-name rootfs.ext4 --rootfs-type ext4 --init /usr/local/bin/mvm-rootless-probe --ready-marker MVM-ROOTLESS-READY
+    scripts/e2e_boot.py firecracker '{{artifacts}}' --binary '{{binary}}' --rootfs-name rootfs.ext4 --rootfs-type ext4 --init /usr/local/bin/mvm-rootless-probe --ready-marker MVM-ROOTLESS-READY --refusal-marker MVM-ROOTLESS-FAILED
 
 # Witness actual workload bases with a test-only boot payload, not a CLI runtime.
 # Pass --manifest/--artifacts and architecture-matched --probe arguments.
