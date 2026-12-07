@@ -2,9 +2,9 @@
 # Usage: rootfs-size.sh sealed|writable TREE_BYTES TREE_ENTRIES
 # The writable rule is the original (truncating) 2x + 64 MiB budget.
 # Sealed generic bases are composed from their separate tar, not mutated in
-# place. They use a denser ext4 inode table (one inode per 4096 bytes); reserve
-# space for its metadata/journal without sizing from the many BusyBox symlinks
-# as though each inode needed 32768 bytes of image capacity.
+# place. They use one inode per 4096 bytes; size for both payload and staging
+# entries, then let the produced ext4's free-block/inode and fsck gates prove
+# that its actual metadata and journal still fit.
 set -eu
 test "$#" -eq 3
 role=$1 bytes=$2 entries=$3
@@ -28,8 +28,8 @@ case "$role" in
     if [ "$inode_mib" -gt "$data_mib" ]; then
       data_mib=$inode_mib
     fi
-    mib=$((data_mib + 8))
-    if [ "$mib" -lt 4 ]; then mib=4; fi
+    mib=$data_mib
+    if [ "$mib" -lt 8 ]; then mib=8; fi
     ;;
   *) echo "unknown rootfs sizing role: $role" >&2; exit 2 ;;
 esac

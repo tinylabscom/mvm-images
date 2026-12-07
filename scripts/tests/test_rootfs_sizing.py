@@ -54,9 +54,10 @@ class RootfsSizingTests(unittest.TestCase):
 
     def test_sealed_integer_rounding_and_inode_budget(self):
         self.assertEqual(image_size("sealed", 0, 0), 8 * MIB)
-        self.assertEqual(image_size("sealed", 1, 1), 9 * MIB)
-        self.assertEqual(image_size("sealed", 2 * MIB, 1), 11 * MIB)
-        self.assertEqual(image_size("sealed", 1, 1000), 12 * MIB)
+        self.assertEqual(image_size("sealed", 1, 1), 8 * MIB)
+        self.assertEqual(image_size("sealed", 2 * MIB, 1), 8 * MIB)
+        self.assertEqual(image_size("sealed", 1, 1000), 8 * MIB)
+        self.assertEqual(image_size("sealed", 2 * MIB, 2419), 10 * MIB)
         self.assertLess(image_size("sealed", 200 * MIB, 100), image_size("writable", 200 * MIB, 100))
 
     @unittest.skipUnless(shutil.which("mkfs.ext4") and shutil.which("dumpe2fs")
@@ -84,6 +85,33 @@ class RootfsSizingTests(unittest.TestCase):
             self.assertGreater(int(fields["Free blocks"].strip()), 0)
             self.assertGreater(int(fields["Free inodes"].strip()), 0)
             self.assertIn("has_journal", fields["Filesystem features"])
+
+    @unittest.skipUnless(shutil.which("mkfs.ext4") and shutil.which("dumpe2fs")
+                         and shutil.which("fsck.ext4"), "e2fsprogs required")
+    def test_busybox_style_symlink_tree_fits_the_dense_inode_budget(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "root"
+            bin_dir = root / "bin"
+            bin_dir.mkdir(parents=True)
+            (bin_dir / "busybox").write_bytes(b"x" * (2 * MIB))
+            for i in range(2416):
+                (bin_dir / f"applet-{i}").symlink_to("busybox")
+            entries = list(root.rglob("*"))
+            byte_count = root.lstat().st_size + sum(path.lstat().st_size for path in entries)
+            size = image_size("sealed", byte_count, len(entries) + 1)
+            self.assertEqual(size, 10 * MIB)
+            image = Path(directory) / "rootfs.ext4"
+            with image.open("wb") as output:
+                output.truncate(size)
+            subprocess.run(["mkfs.ext4", "-q", "-F", "-i", "4096", "-d", str(root), str(image)],
+                           check=True, capture_output=True)
+            subprocess.run(["fsck.ext4", "-n", "-f", str(image)],
+                           check=True, capture_output=True)
+            header = subprocess.check_output(["dumpe2fs", "-h", str(image)],
+                                             text=True, stderr=subprocess.DEVNULL)
+            fields = dict(line.split(":", 1) for line in header.splitlines() if ":" in line)
+            self.assertGreater(int(fields["Free blocks"].strip()), 0)
+            self.assertGreater(int(fields["Free inodes"].strip()), 0)
 
 
 if __name__ == "__main__":
