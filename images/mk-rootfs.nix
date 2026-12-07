@@ -2,8 +2,10 @@
 # from the authenticated CLI boot payload, never from this filesystem.
 { pkgs }:
 { name, packages ? [ ], extraFiles ? { }, builderUid ? null,
-  sealed ? true, compositionTar ? false }:
+  sealed ? true, compositionTar ? false, sizingRole }:
 assert builderUid == null || builderUid == 902;
+assert builtins.elem sizingRole [ "sealed" "writable" ];
+assert sizingRole != "sealed" || (sealed && compositionTar && builderUid == null);
 let
   inherit (pkgs) lib;
   busybox = pkgs.pkgsStatic.busybox;
@@ -105,7 +107,12 @@ pkgs.runCommand "${name}-rootfs" {
   test ! -e root/sbin/mvm-setpriv
   find root -exec touch -h -d @1 {} +
   bytes=$(du -sb root | cut -f1)
-  size=$(( (bytes * 2 / 1048576 + 64) * 1048576 ))
+  # Only sealed generic bases have a separate, signed composition tar. The
+  # consumer extracts that tar into a newly sized ext4 (its own materializer);
+  # builder hooks instead mount a byte-for-byte copy of their source ext4.
+  # Keep every writable/dev/builder root at the previous capacity.
+  entries=$(find root -print | wc -l)
+  size=$(sh ${../scripts/rootfs-size.sh} ${lib.escapeShellArg sizingRole} "$bytes" "$entries")
   truncate -s "$size" "$out"
   export E2FSPROGS_FAKE_TIME=1
   faketime -f '1970-01-01 00:00:01' fakeroot -- bash -eu <<'IMAGE'
@@ -128,4 +135,14 @@ pkgs.runCommand "${name}-rootfs" {
     ''}
   IMAGE
   fsck.ext4 -n -f "$out"
+  # Fail the build if ext4's actual metadata/journal allocation consumed the
+  # budget. This checks the produced filesystem, not only the sizing estimate.
+  free_blocks=$(dumpe2fs -h "$out" 2>/dev/null | awk '$1 == "Free" && $2 == "blocks:" { print $3 }')
+  test -n "$free_blocks"
+  test "$free_blocks" -gt 0
+  ${lib.optionalString (sizingRole == "sealed") ''
+    free_inodes=$(dumpe2fs -h "$out" 2>/dev/null | awk '$1 == "Free" && $2 == "inodes:" { print $3 }')
+    test -n "$free_inodes"
+    test "$free_inodes" -gt "$entries"
+  ''}
 ''

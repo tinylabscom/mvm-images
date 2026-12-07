@@ -50,6 +50,20 @@
           };
         });
 
+      # The pinned nixpkgs crun 1.24 recipe unconditionally links CRIU and
+      # systemd. This guest has neither checkpoint/restore nor systemd; keep
+      # the OCI runtime's cap/seccomp/JSON dependencies without those two
+      # unused libraries in the rootless base closure.
+      rootlessCrunFor = pkgs:
+        pkgs.crun.overrideAttrs (old: {
+          buildInputs = [ pkgs.libcap pkgs.libseccomp pkgs.yajl ];
+          NIX_LDFLAGS = "";
+          configureFlags = (old.configureFlags or [ ]) ++ [
+            "--disable-criu"
+            "--disable-systemd"
+          ];
+        });
+
       # Which published image line these bytes belong to. Supplied by the
       # release build; empty for a local build of a working tree, which
       # genuinely belongs to no published line. Deliberately not a constant in
@@ -157,9 +171,10 @@
             name = imageName;
             inherit sealed;
             compositionTar = sealed;
+            sizingRole = if sealed then "sealed" else "writable";
             # Generic OCI tooling; the CLI supplies the guest runtime.
             packages = [
-              pkgs.crun
+              (rootlessCrunFor pkgs)
               pkgs.fuse-overlayfs
             ];
             # The smoke variant adds only its probe, booted as PID 1 by the

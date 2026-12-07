@@ -98,6 +98,7 @@
             name = imageName;
             inherit sealed;
             compositionTar = sealed;
+            sizingRole = if sealed then "sealed" else "writable";
             # Only static busybox is needed in the default Linux base.
             packages = [ ];
           };

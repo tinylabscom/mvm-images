@@ -36,7 +36,9 @@ Both `x86_64` and `aarch64` have separate generic profiles:
 - `default-tenant`: the smallest sealed base for one admitted workload.
 - `rootless-tenant`: namespaces, delegated cgroup v2/controllers, PTYs,
   container filesystems, `crun`, `fuse-overlayfs` and writable-volume-backed
-  storage, preserving verified boot, storage, egress and admission.
+  storage, preserving verified boot, storage, egress and admission. Its `crun`
+  is built without CRIU or systemd support; in-guest checkpoint/restore and
+  systemd cgroup management are not part of this profile.
 
 Select kernel and rootfs from the same profile. Do not widen the default
 kernel for rootless consumers or add application-specific packages or names.
