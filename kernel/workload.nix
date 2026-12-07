@@ -28,8 +28,12 @@
   pkgs,
   base,
   optimizeForSize ? true,
+  # Measurement-only x86 variant; the published workload and rootless kernels
+  # retain their existing unwinder.
+  framePointerUnwinder ? false,
 }:
 
+assert !framePointerUnwinder || base.kernelArch == "x86_64";
 base.mkKernel {
   extraEnables = [
     "MD"
@@ -46,7 +50,11 @@ base.mkKernel {
     "FUSE_DAX"
     "IPV6"
   ]
-  ++ pkgs.lib.optionals optimizeForSize [ "CC_OPTIMIZE_FOR_SIZE" ];
+  ++ pkgs.lib.optionals optimizeForSize [ "CC_OPTIMIZE_FOR_SIZE" ]
+  ++ pkgs.lib.optionals framePointerUnwinder [
+    "UNWINDER_FRAME_POINTER"
+    "FRAME_POINTER"
+  ];
   # Workload-only disables. Each drop lives here (not in shared base.nix)
   # because it depends on a workload-specific enable or would be unsafe for
   # the builder kernel:
@@ -147,5 +155,9 @@ base.mkKernel {
   requiredExtraDisables = [
     "NAMESPACES"
     "CGROUPS"
+  ]
+  ++ pkgs.lib.optionals framePointerUnwinder [
+    "UNWINDER_ORC"
+    "UNWINDER_GUESS"
   ];
 }

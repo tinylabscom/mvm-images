@@ -99,6 +99,47 @@ The output is a regular `.config` text file — diffable across
 `disables` edits to confirm SoC platform clusters or other
 unwanted symbols are gone.
 
+### x86 frame-pointer unwinder experiment (not a release artifact)
+
+Linux **6.12.111** `arch/x86/Kconfig.debug` defines a choice between
+`UNWINDER_ORC` (the x86_64 default) and `UNWINDER_FRAME_POINTER`. The latter
+selects `FRAME_POINTER`; it is not the `UNWINDER_GUESS` option. The optional
+`workload-frame-pointer-experiment-*` outputs change only the x86_64 default
+workload kernel's unwinder, retaining size optimization and all existing
+workload capability and disable lists. Config generation requires
+`UNWINDER_FRAME_POINTER=y`, `FRAME_POINTER=y`, and both `UNWINDER_ORC` and
+`UNWINDER_GUESS` off after `olddefconfig`. Builder, rootless, arm64 and the
+published workload outputs are unchanged. The experiment is not included in
+`resolved-configs`, the artifact manifest, or the image-set producer.
+
+On a configured **x86_64 Linux builder**, from `kernel/`:
+
+```bash
+nix build .#workload-configfile -o /tmp/mvm-orc.config
+nix build .#workload-frame-pointer-experiment-configfile -o /tmp/mvm-fp.config
+grep -E '^(CONFIG_(UNWINDER_(ORC|FRAME_POINTER)|FRAME_POINTER|PVH|MD|BLK_DEV_DM|DM_VERITY|VIRTIO_BLK|VIRTIO_VSOCKETS|SECCOMP_FILTER)=|# CONFIG_(UNWINDER_(ORC|FRAME_POINTER)|FRAME_POINTER|PVH|MD|BLK_DEV_DM|DM_VERITY|VIRTIO_BLK|VIRTIO_VSOCKETS|SECCOMP_FILTER) is not set)' /tmp/mvm-{orc,fp}.config
+diff -u /tmp/mvm-orc.config /tmp/mvm-fp.config || test "$?" -eq 1
+nix build .#workload-vmlinux -o /tmp/mvm-orc-kernel
+nix build .#workload-frame-pointer-experiment-vmlinux -o /tmp/mvm-fp-kernel
+stat -c '%n %s bytes' /tmp/mvm-{orc,fp}-kernel/vmlinux
+readelf -n /tmp/mvm-fp-kernel/vmlinux   # Xen PVH note, type 0x12
+readelf -SW /tmp/mvm-{orc,fp}-kernel/vmlinux  # inspect .orc_unwind* and alignment
+```
+
+Compare **ELF `vmlinux` bytes**, not `workload-metrics`' compressed
+`bzImage` measurement. The kernel artifact build script also reports the
+staged x86 ELF size; compare against that same format. Removing ORC sections
+does **not** guarantee equivalent savings in ELF bytes: frame pointers enlarge
+text, and ELF alignment may preserve gaps. Accept the candidate only after
+resolving the config, comparing exact ELF sizes and differences, measuring
+the complete guest footprint, and booting the candidate with the direct
+no-NIC, vsock and dm-verity workload probes on Linux. A frame-pointer
+unwinder can produce less accurate traces across interrupt entry frames
+and may impose workload-dependent performance overhead versus ORC; this is
+a diagnostic/performance tradeoff, **not** a security hardening measure.
+Do not publish or substitute this output for the default based on source
+inspection alone.
+
 ## Why no TSI patches
 
 Builder and workload networking uses vsock. The TSI syscall-hijack
