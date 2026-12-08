@@ -17,6 +17,73 @@ SPEC.loader.exec_module(e2e_boot)
 
 
 class E2EBootPlanTests(unittest.TestCase):
+    def test_exact_marker_cli_only_witnesses_whole_line(self):
+        for backend in ("qemu", "firecracker"):
+            for serial, succeeds in (
+                ("prefix MVM-ROOTLESS-READY suffix", False),
+                ("MVM-ROOTLESS-READY", True),
+            ):
+                with self.subTest(backend=backend, serial=serial), tempfile.TemporaryDirectory() as tmp:
+                    directory = Path(tmp)
+                    artifacts = directory / "artifacts"
+                    artifacts.mkdir()
+                    (artifacts / ("kernel.img" if backend == "qemu" else "vmlinux")).write_bytes(b"kernel")
+                    (artifacts / "rootfs.bin").write_bytes(b"rootfs")
+                    binary = directory / "fake-vmm"
+                    binary.write_text(
+                        f"#!{sys.executable}\nprint({serial!r}, flush=True)\n"
+                    )
+                    binary.chmod(0o755)
+                    witness = directory / "witness.json"
+                    witness.write_text('{"old": "success"}')
+                    argv = [
+                        "e2e_boot.py", backend, str(artifacts), "--binary", str(binary),
+                        "--ready-marker", "MVM-ROOTLESS-READY", "--exact-marker",
+                        "--witness", str(witness),
+                    ]
+                    with patch.object(sys, "argv", argv), \
+                         patch.object(e2e_boot, "host_supports_vhost_vsock", return_value=True), \
+                         patch.object(e2e_boot.sys, "stdout", io.StringIO()):
+                        self.assertEqual(0 if succeeds else 1, e2e_boot.main())
+                    if succeeds:
+                        self.assertEqual(
+                            "MVM-ROOTLESS-READY",
+                            json.loads(witness.read_text())["ready_marker"],
+                        )
+                    else:
+                        self.assertFalse(witness.exists())
+
+    def test_preflight_failure_clears_stale_witness(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            witness = directory / "witness.json"
+            witness.write_text('{"old": "success"}')
+            argv = ["e2e_boot.py", "qemu", str(directory), "--witness", str(witness)]
+            with patch.object(sys, "argv", argv), \
+                 patch.object(e2e_boot, "host_supports_vhost_vsock", return_value=True):
+                self.assertEqual(1, e2e_boot.main())
+            self.assertFalse(witness.exists())
+
+    def test_witness_cannot_delete_boot_input(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            kernel = directory / "kernel.img"
+            kernel.write_bytes(b"kernel")
+            binary = directory / "fake-vmm"
+            binary.write_bytes(b"executable")
+            for mode in (0o755, 0o644):
+                binary.chmod(mode)
+                for witness in (kernel, binary):
+                    with self.subTest(witness=witness, mode=oct(mode)):
+                        argv = [
+                            "e2e_boot.py", "qemu", str(directory),
+                            "--binary", str(binary), "--witness", str(witness),
+                        ]
+                        with patch.object(sys, "argv", argv):
+                            self.assertEqual(1, e2e_boot.main())
+            self.assertEqual(b"kernel", kernel.read_bytes())
+            self.assertEqual(b"executable", binary.read_bytes())
+
     def test_coalesced_serial_lines_reach_exact_marker_while_child_is_silent(self):
         marker = "MVM-IMAGES-BASE-CONTRACT-READY"
         payload = f"prior log\n{marker}\n".encode()

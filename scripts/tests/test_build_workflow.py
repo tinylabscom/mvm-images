@@ -51,6 +51,15 @@ class BuildWorkflowTests(unittest.TestCase):
         self.assertIn("--init /usr/local/bin/mvm-rootless-probe", self.build)
         self.assertNotIn("mvmctl", self.build)
 
+    def test_rootless_matrix_boot_requires_exact_ready_line(self):
+        boot = self.build.split("- name: Boot the rootless capability probe directly in QEMU")[1].split(
+            "- name:", 1
+        )[0]
+        self.assertIn('--arch "$ARCH"', boot)
+        self.assertIn("--ready-marker MVM-ROOTLESS-READY --exact-marker", boot)
+        self.assertIn("--refusal-marker MVM-ROOTLESS-FAILED", boot)
+        self.assertIn('--witness "diagnostics/rootless-${ARCH}.json"', boot)
+
     def test_native_contract_boots_are_required_and_probe_is_diagnostic_only(self):
         self.assertIn('.#checks.${ARCH}-linux.base-contract-probe', self.build)
         self.assertIn('scripts/boot-base-contract.py --artifacts staging --arch "$ARCH"', self.build)
