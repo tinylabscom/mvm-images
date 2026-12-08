@@ -218,6 +218,9 @@
               exit 0
             fi
 
+            # set -e alone exits silently on early PID 1 setup failures.
+            # Keep the success and unprivileged-probe serial bytes unchanged.
+            trap 'echo "MVM-ROOTLESS-FAILED: PID 1 setup exited $?"' EXIT
             test "$$" = 1
             mount -t proc proc /proc
             mount -t sysfs sysfs /sys

@@ -117,7 +117,7 @@ jobs:
             --arch "$ARCH" --accel tcg --require-vsock \
             --rootfs-name rootfs.ext4 --rootfs-type ext4 \
             --init /usr/local/bin/mvm-rootless-probe \
-            --ready-marker MVM-ROOTLESS-READY \
+            --ready-marker MVM-ROOTLESS-READY --exact-marker \
             --refusal-marker MVM-ROOTLESS-FAILED --timeout 180 \
             --witness "diagnostics/rootless-${ARCH}.json"
       - name: Upload rootless boot diagnostics

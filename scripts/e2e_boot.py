@@ -370,6 +370,10 @@ def main() -> int:
         help="absolute path of the guest init the smoke image owns",
     )
     parser.add_argument("--ready-marker", default=READY_MARKER)
+    parser.add_argument(
+        "--exact-marker", action="store_true",
+        help="require the ready marker to occupy a whole serial line",
+    )
     parser.add_argument("--refusal-marker", help="fail immediately on this guest serial marker")
     parser.add_argument(
         "--witness",
@@ -380,6 +384,25 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
+        if args.witness is not None and not args.plan:
+            # A failed preflight or boot must not leave an earlier success behind.
+            inputs = {
+                (args.artifacts / name).resolve()
+                for name in ("kernel.img" if args.backend == "qemu" else "vmlinux",
+                             args.rootfs_name)
+            }
+            if args.binary is not None:
+                # which() ignores an explicit path lacking execute permission;
+                # preflight must not delete that input before refusing it.
+                inputs.add(Path(args.binary).resolve())
+            binary = shutil.which(args.binary or (
+                f"qemu-system-{args.arch}" if args.backend == "qemu" else "firecracker"
+            ))
+            if binary is not None:
+                inputs.add(Path(binary).resolve())
+            if args.witness.resolve() in inputs:
+                raise E2EError("witness must not overwrite a boot input")
+            args.witness.unlink(missing_ok=True)
         plan = _plan(args)
         if args.plan:
             print(json.dumps(plan, indent=2))
@@ -408,7 +431,7 @@ def main() -> int:
                 )
                 run_until_ready(
                     command, args.timeout, args.ready_marker,
-                    refusal_marker=args.refusal_marker,
+                    exact_marker=args.exact_marker, refusal_marker=args.refusal_marker,
                 )
                 executed_plan: Any = command
             else:
@@ -427,7 +450,7 @@ def main() -> int:
                     [binary, "--no-api", "--config-file", str(config_path)],
                     args.timeout,
                     args.ready_marker,
-                    refusal_marker=args.refusal_marker,
+                    exact_marker=args.exact_marker, refusal_marker=args.refusal_marker,
                 )
                 executed_plan = config
         if args.witness is not None:
